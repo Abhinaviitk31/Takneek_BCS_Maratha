@@ -4,78 +4,56 @@ import argparse
 import string
 from pathlib import Path
 import pandas as pd
-
 import torch
 from PIL import Image
 from transformers import (
     AutoProcessor,
     AutoModelForImageTextToText,
 )
-
 from preprocessors import load_any_image
-
 MODEL_PATH = "../weights/merged_full_model"
 MAX_VISION_TOKENS = 256
-
 class MedicalVQAModel:
-
-    def __init__(
-        self,
-        model_path=MODEL_PATH,
-        max_vision_tokens=MAX_VISION_TOKENS,
-    ):
-
+    def __init__(self, model_path=MODEL_PATH,max_vision_tokens=MAX_VISION_TOKENS,):
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         if self.device == "cuda":
             capability = torch.cuda.get_device_capability()[0]
-
             if capability >= 8:
-                # Ampere / Ada
                 self.dtype = torch.bfloat16
             else:
                 self.dtype = torch.float16
         else:
             self.dtype = torch.float32
-
         self.processor = AutoProcessor.from_pretrained(
             MODEL_PATH,
             local_files_only=True,
         )
-
         image_processor = getattr(
             self.processor,
             "image_processor",
             None,
         )
-
         if image_processor is not None:
-
             patch_size = getattr(
                 image_processor,
                 "patch_size",
                 14,
             )
-
             merge_size = getattr(
                 image_processor,
                 "merge_size",
                 2,
             )
-
             pixels_per_token = (
                 patch_size * merge_size
             ) ** 2
-
             min_pixels = 4 * pixels_per_token
-
             max_pixels = (
                 max_vision_tokens *
                 pixels_per_token
             )
-
             image_processor.min_pixels = min_pixels
             image_processor.max_pixels = max_pixels
-
             if isinstance(
                 getattr(image_processor, "size", None),
                 dict,
@@ -85,45 +63,31 @@ class MedicalVQAModel:
                     "shortest_edge": min_pixels,
                     "longest_edge": max_pixels,
                 }
-
-
         tokenizer = getattr(
             self.processor,
             "tokenizer",
             self.processor,
         )
-
         tokenizer.padding_side = "left"
-
         if tokenizer.pad_token is None:
             tokenizer.pad_token = tokenizer.eos_token
-
-
         self.letter_ids = {}
-
         for letter in "ABCD":
-
             ids = tokenizer.encode(
                 letter,
                 add_special_tokens=False,
             )
-
             if len(ids) == 0:
                 raise RuntimeError(
                     f"Could not tokenize option {letter}"
                 )
-
             self.letter_ids[letter] = ids[0]
-
         model = None
-
         for attention in (
             "flash_attention_2",
             "sdpa",
         ):
-
             try:
-
                 model = AutoModelForImageTextToText.from_pretrained(
                     model_path,
                     dtype=self.dtype,
@@ -134,12 +98,10 @@ class MedicalVQAModel:
                     local_files_only=True,
                     trust_remote_code=True,
                 )
-
                 print(
                     f"[INFO] Attention: {attention}",
                     flush=True,
                 )
-
                 break
 
             except (
@@ -348,37 +310,21 @@ def get_choices(row):
                 choices.append(str(value).strip())
 
         return choices
-
-
     raise ValueError(
         "Could not find choices in dataframe row"
     )
-
-
 def resolve_image(row, input_dir):
-
     input_dir = Path(input_dir)
-
     image_value = None
     image_value = row["image"]
-
     if image_value is None:
-
         raise ValueError(
             "Could not find image path in dataframe row"
         )
-
     image_path = Path(str(image_value))
-
     candidate = input_dir / image_path
-
     if candidate.exists():
         return candidate
-
-# ============================================================
-# Main evaluation
-# ============================================================
-
 def main():
 
     parser = argparse.ArgumentParser()
@@ -411,12 +357,8 @@ def main():
     )
 
     data=pd.read_csv(query_file , encoding="cp1252")
-
-
     predictions = []
-
     seen_ids = set()
-
     for index, row in data.iterrows():
 
         query_id = str(row["query_id"])
@@ -438,37 +380,22 @@ def main():
                 f"No question for query "
                 f"{query_id}"
             )
-
-
         choices = get_choices(row)
-
-
         image_path = resolve_image(
             row,
             input_dir,
         )
-        # One entry point for every input type -- see preprocessors/dispatch.py
         image = load_any_image(image_path)
 
         if torch.cuda.is_available():
             torch.cuda.synchronize()
 
         start = time.perf_counter()
-
-        # ----------------------------------------------------
-        # Required prediction call
-        # ----------------------------------------------------
-
         answer = predict(
             image=image,
             query=question,
             choices=choices,
         )
-
-        # ----------------------------------------------------
-        # Synchronize BEFORE stopping timer.
-        # ----------------------------------------------------
-
         if torch.cuda.is_available():
             torch.cuda.synchronize()
 
@@ -476,11 +403,6 @@ def main():
             time.perf_counter()
             - start
         )
-
-        # ----------------------------------------------------
-        # Validate answer
-        # ----------------------------------------------------
-
         if answer not in {
             "A",
             "B",
